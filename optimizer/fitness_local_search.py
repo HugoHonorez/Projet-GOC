@@ -109,7 +109,9 @@ class FitnessLocalSearch:
             (n * (m - n), lambda s: self.move_neighbours(s, m)),
             (n * (n - 1) // 2, self.swap_neighbours),
         ]
-        structures = sorted((t, g) for t, g in structures if t > 0)
+        # `key` sur la taille seule : sans lui, deux voisinages de meme taille font comparer les
+        # fonctions entre elles (TypeError). Le cas arrive des que n(n-1)/2 == n(m-n), par exemple n=11, m=16.
+        structures = sorted(((t, g) for t, g in structures if t > 0), key=lambda s: s[0])
 
         i = 0
         # Corrigé (à la demande) : `while i > len(structures)` ne s'exécutait jamais et le test de temps était inversé.
