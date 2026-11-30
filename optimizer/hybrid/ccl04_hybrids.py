@@ -24,10 +24,13 @@ ACO = {"ants": 8, "evaluated": 3}
 # Paramètres de la recherche locale de l'équipe.
 ILS = {"k": 3}
 VNS = {"k_max": 5}
+# Arrêt sur stagnation : abandon du voisinage après 2 tours de n évaluations sans amélioration,
+# voisins évalués par coût de distance croissant (classement gratuit). Voir `ccl04_descente_cap`.
+CAP = {"patience": 2, "tour": None, "ordre": "surrogate"}
 
 
-def _specs(part, max_evaluations, grasp, aco, ils, vns):
-    """Les douze descriptions d'hybrides, avant `build()`."""
+def _specs(part, max_evaluations, grasp, aco, ils, vns, cap):
+    """Les quinze descriptions d'hybrides, avant `build()`."""
     return {
         # --- témoins : les constructives seules, et la recherche locale seule ---------------
         "grasp": Hybrid("grasp", **grasp),
@@ -46,23 +49,32 @@ def _specs(part, max_evaluations, grasp, aco, ils, vns):
         "grasp>vns": Hybrid("grasp", **grasp).then_algorithm("variable_neighbourhood_search", share=part, **vns),
         "aco>ils": Hybrid("ant_colony", **aco).then_algorithm("iterated_local_search", share=part, **ils),
         "aco>vns": Hybrid("ant_colony", **aco).then_algorithm("variable_neighbourhood_search", share=part, **vns),
+
+        # --- bas niveau avec arrêt sur stagnation -------------------------------------------
+        # Même borne `max_evaluations` que `grasp+descente` : la seule différence est que la
+        # descente s'arrête d'elle-même sur stagnation et laisse le reste à la construction.
+        # `grasp+cap_hasard` garde l'arrêt mais retire le classement par coût de distance :
+        # l'écart entre les deux mesure ce que l'ordre d'évaluation apporte, séparément du cap.
+        "grasp+cap": Hybrid("grasp", **grasp).each_iteration("ccl04_descente_cap", max_evaluations=max_evaluations, **cap),
+        "aco+cap": Hybrid("ant_colony", **aco).each_iteration("ccl04_descente_cap", max_evaluations=max_evaluations, **cap),
+        "grasp+cap_hasard": Hybrid("grasp", **grasp).each_iteration("ccl04_descente_cap", max_evaluations=max_evaluations, **{**cap, "ordre": "hasard"}),
     }
 
 
-def ccl04_hybrides(part=0.4, max_evaluations=200, grasp=None, aco=None, ils=None, vns=None):
+def ccl04_hybrides(part=0.4, max_evaluations=200, grasp=None, aco=None, ils=None, vns=None, cap=None):
     """{nom: (fonction run, paramètres)}, prêt à passer à `run_grid`.
 
     - part : part du budget laissée à la recherche locale dans les hybrides en relais ;
     - max_evaluations : part d'évaluations allouée à une descente dans les hybrides intégratifs ;
-    - grasp / aco / ils / vns : dictionnaires pour écraser les paramètres par défaut ci-dessus.
+    - grasp / aco / ils / vns / cap : dictionnaires pour écraser les paramètres par défaut ci-dessus.
     """
     specs = _specs(part, max_evaluations,
                    {**GRASP, **(grasp or {})}, {**ACO, **(aco or {})},
-                   {**ILS, **(ils or {})}, {**VNS, **(vns or {})})
+                   {**ILS, **(ils or {})}, {**VNS, **(vns or {})}, {**CAP, **(cap or {})})
     return {nom: spec.build() for nom, spec in specs.items()}
 
 
 def describe(part=0.4, max_evaluations=200):
     """Description lisible de chaque hybride, une ligne par étape."""
-    specs = _specs(part, max_evaluations, GRASP, ACO, ILS, VNS)
+    specs = _specs(part, max_evaluations, GRASP, ACO, ILS, VNS, CAP)
     return "\n\n".join(f"[{nom}]\n{spec.describe()}" for nom, spec in specs.items())

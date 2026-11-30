@@ -31,7 +31,8 @@ candidate dévore le budget d'une construction. Quand la part est épuisée en c
 brique rend le meilleur placement rencontré pendant son exécution. `BudgetExhausted` (fin du budget
 global) n'est pas interceptée et remonte normalement.
 
-**Douze hybrides** dans `optimizer/hybrid/ccl04_hybrids.py`, les deux formes de la classification du
+**Douze hybrides** (quinze depuis l'ajout de l'arret sur stagnation, voir plus bas) dans
+`optimizer/hybrid/ccl04_hybrids.py`, les deux formes de la classification du
 cours pour chacune des deux métaheuristiques constructives, plus les témoins :
 
 - témoins, sans recherche locale : `grasp`, `aco`, `ils`, `vns` ;
@@ -43,7 +44,7 @@ cours pour chacune des deux métaheuristiques constructives, plus les témoins :
 Les témoins font partie de la liste : c'est l'écart entre un hybride et son témoin, **au même
 budget**, qui mesure l'apport de la recherche locale.
 
-**Un script** `run_ccl04_hybrids.py` à la racine, qui lance les douze avec `run_grid`, enregistre dans
+**Un script** `run_ccl04_hybrids.py` à la racine, qui les lance tous avec `run_grid`, enregistre dans
 `results/hybrid/ccl04_local_search.jsonl` et affiche le tableau des médianes.
 
 ```
@@ -124,6 +125,71 @@ negatif, pas de point de comparaison.
 et sur l'instance 5 `vns` seul est le meilleur de tous (312). La recherche locale n'a pas besoin d'une
 constructive pour etre competitive ; c'est sur les grosses instances, ou un depart aleatoire coute
 trop cher a rattraper, que le couplage paye.
+
+## L'arret sur stagnation, et ce que le cout de distance peut ou ne peut pas faire
+
+Deux questions posees apres la campagne : le cout de distance (le « surrogate ») est-il branche sur
+ces hybrides, et peut-on arreter une descente qui n'ameliore plus au lieu de la laisser finir ?
+
+**Le cout de distance est deja branche, mais pas la ou on le croit.** GRASP fait une descente complete
+sur le cout de distance apres chaque construction, gratuitement, avant la moindre vraie evaluation
+(`grasp.py`, `local_search=True` par defaut). La colonie construit 8 fourmis par iteration, les classe
+par cout de distance et n'evalue que les 3 meilleures (`ants=8, evaluated=3`). Dans les hybrides en
+relais, la recherche locale recoit donc un placement qui est **deja un optimum local du cout de
+distance**. Ce qui n'etait pas branche, c'est le cout de distance *dans* la recherche locale
+elle-meme : `ccl04_descente` et `ccl04_vnd` depensent une vraie evaluation par voisin visite.
+
+**Et c'est la que le cout de distance cesse d'aider.** Mesure sur l'instance 1, au depart d'un optimum
+local du cout de distance puis apres chaque pas sur f, en evaluant tout le voisinage (114 voisins) pour
+connaitre le rang de chaque voisin ameliorant :
+
+| point de depart | voisins qui ameliorent | rang du 1er ameliorant par ΔC | evaluations de la descente d'origine |
+|---|---|---|---|
+| optimum local de C | 19 / 114 | 0 | 6 |
+| apres 1 pas sur f | 8 / 114 | 4 | 13 |
+| apres 2 pas sur f | 35 / 114 | 6 | 3 |
+| apres 3 pas sur f | 14 / 114 | 14 | 8 |
+
+Le classement gratuit trouve une amelioration du premier coup au depart, puis se degrade jusqu'a etre
+moins bon qu'un voisinage melange. La raison est structurelle : passe l'optimum local du cout de
+distance, **toutes les ameliorations qui restent sont des effets de routage**, que le cout de distance
+ne modelise pas. Le filtrer n'est donc pas une solution generale, c'est un bon depart. Le meilleur
+voisin au sens de f est d'ailleurs regulierement au rang 40, 65 ou 111 sur 114 : le classement sert a
+trouver *une* amelioration vite, jamais la meilleure.
+
+**L'arret sur stagnation, lui, est un gain net.** Une descente passe l'essentiel de son budget sur son
+dernier pas : prouver qu'aucun des 114 voisins (350 sur l'instance 9) n'ameliore. C'est une information
+dont on ne fait rien, puisqu'on rend un placement et son cout, pas un certificat d'optimalite locale.
+`ccl04_descente_cap` abandonne le voisinage courant apres `patience` tours de n evaluations sans
+amelioration, ce qui borne ce constat a 2n evaluations (24 et 50 au lieu de 114 et 350).
+
+A budget egal, en boucle de redemarrages depuis des optimums locaux du cout de distance, 600
+evaluations, 3 graines, cout reevalue 5 fois (mediane des medianes) :
+
+| reglage | inst. 1 : descentes / cout | inst. 9 : descentes / cout |
+|---|---|---|
+| descente complete | 3 a 4 | **32** | 1 a 2 | **57** |
+| cap 2 tours, ordre ΔC | 11 a 13 | **30** | 5 a 7 | **55** |
+| cap 2 tours, ordre melange | 11 a 16 | **32** | 6 a 8 | **53** |
+| cap 1 tour, ordre ΔC | 21 a 23 | **35** | 11 a 13 | **61** |
+
+Trois choses s'y lisent. Le cap a 2 tours gagne sur les deux instances, en faisant 3 a 5 fois plus de
+descentes avec le meme budget. Le cap a 1 tour perd : tronquer trop tot revient a echantillonner des
+placements mediocres. Et l'ordre par cout de distance n'est pas un gain fiable : il gagne de 2 sur
+l'instance 1, il perd de 2 sur l'instance 9, c'est-a-dire rien de mesurable sur 3 graines.
+
+Trois hybrides sont ajoutes pour que le banc d'essai separe les deux effets : `grasp+cap` et `aco+cap`
+(arret sur stagnation, voisins classes par ΔC) et `grasp+cap_hasard` (meme arret, voisinage melange).
+Ils portent la **meme** borne `max_evaluations` que `grasp+descente`, pour que la seule difference soit
+l'arret anticipe et le budget qu'il rend a la construction.
+
+## Un bug latent corrige dans la VND
+
+`optimizer/fitness_local_search.py` classait ses voisinages par `sorted((t, g) for t, g in structures)`.
+Quand deux voisinages ont la meme taille, Python compare alors les fonctions entre elles et leve
+`TypeError`. Le cas arrive des que n(n-1)/2 == n(m-n), par exemple n=11 et m=16 — aucune des instances
+1, 2, 5 et 9, mais rien ne garantit celles de l'examen. Corrige en triant sur la taille seule
+(`key=lambda s: s[0]`).
 
 ## Le bruit de la fitness
 
