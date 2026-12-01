@@ -49,9 +49,30 @@ def fitness_descent(problem, mapping, cost, rng, patience=3, neighbours=20):
     return to_mapping(current, problem.n), cost
 
 
+def short_tabu(problem, mapping, cost, rng, iterations=3, candidates=10, tenure=10, selection="surrogate"):
+    """Recherche tabou courte sur f (code de l'équipe + sous-voisinage V') : `iterations` mouvements vers le meilleur
+    voisin admissible parmi `candidates` voisins choisis selon C (ou au hasard). Coûte au plus iterations × candidates
+    évaluations. Renvoie le meilleur placement rencontré."""
+    # Import local : le module tabu_search importe optimizer.hybrid (import circulaire sinon).
+    from ..algorithms.tabu_search import tabu_walk
+
+    return tabu_walk(problem, rng, mapping, cost, iterations, candidates, tenure, selection)
+
+
+def short_annealing(problem, mapping, cost, rng, moves=10, initial_temperature=0.5, final_temperature=0.05):
+    """Recuit simulé court sur f (voisinage du recuit de l'équipe corrigé) : `moves` évaluations, T de T0 à Tf.
+    Renvoie le meilleur placement rencontré."""
+    # Import local : le module simulated_annealing importe optimizer.hybrid (import circulaire sinon).
+    from ..algorithms.simulated_annealing import annealing_walk
+
+    return annealing_walk(problem, rng, mapping, cost, moves, initial_temperature, final_temperature)
+
+
 # Nom -> brique. Pour ajouter une brique : écrire la fonction ci-dessus et l'enregistrer ici.
 IMPROVERS = {
     "surrogate_local_optimum": surrogate_local_optimum,
     "surrogate_descent": surrogate_descent,
     "fitness_descent": fitness_descent,
+    "short_tabu": short_tabu,
+    "short_annealing": short_annealing,
 }
